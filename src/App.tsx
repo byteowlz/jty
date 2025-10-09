@@ -6,11 +6,30 @@ import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Copy, Download, RefreshCcw, Rows3, ChevronDown, ChevronRight, Plus, Trash2, Moon, Sun } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Copy, Download, RefreshCcw, Rows3, ChevronDown, ChevronRight, Plus, Trash2, Moon, Sun, Menu, GripVertical } from "lucide-react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { nord, materialLight } from "react-syntax-highlighter/dist/esm/styles/prism";
 import yaml from "js-yaml";
 import toml from "@iarna/toml";
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 
 type Format = "json" | "yaml" | "toml";
 
@@ -148,7 +167,11 @@ function Section({
   onDelete,
   onAdd,
   isArray,
-  onRename
+  isObject,
+  onRename,
+  onAddField,
+  isDraggable,
+  dragHandleProps,
 }: {
   title: string;
   children: React.ReactNode;
@@ -156,7 +179,11 @@ function Section({
   onDelete?: () => void;
   onAdd?: () => void;
   isArray?: boolean;
+  isObject?: boolean;
   onRename?: (newName: string) => void;
+  onAddField?: () => void;
+  isDraggable?: boolean;
+  dragHandleProps?: any;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [editing, setEditing] = useState(false);
@@ -165,6 +192,11 @@ function Section({
   return (
     <Card className="mb-3 border-border/50 bg-card/50 backdrop-blur-sm">
       <CardHeader className="py-2 px-3 flex flex-row items-center gap-2">
+        {isDraggable && (
+          <div {...dragHandleProps} className="cursor-grab active:cursor-grabbing p-0 h-6 w-6 flex items-center justify-center text-muted-foreground hover:text-foreground">
+            <GripVertical className="h-4 w-4" />
+          </div>
+        )}
         <Button variant="ghost" size="sm" className="p-0 h-6 w-6" onClick={() => setOpen((o) => !o)} aria-label={open ? "Collapse" : "Expand"}>
           {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         </Button>
@@ -201,11 +233,6 @@ function Section({
           </CardTitle>
         )}
         <div className="flex gap-1">
-          {isArray && onAdd && (
-            <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-primary hover:text-primary" onClick={onAdd}>
-              <Plus className="h-3 w-3" />
-            </Button>
-          )}
           {onDelete && (
             <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-destructive hover:text-destructive" onClick={onDelete}>
               <Trash2 className="h-3 w-3" />
@@ -213,8 +240,44 @@ function Section({
           )}
         </div>
       </CardHeader>
-      {open && <CardContent className="pt-0 pb-3 px-3">{children}</CardContent>}
+      {open && (
+        <>
+          <CardContent className="pt-0 pb-0 px-3">{children}</CardContent>
+          {(isArray || isObject) && (
+            <div 
+              className="border-t border-border/50 px-3 py-1.5 flex items-center justify-center cursor-pointer hover:bg-muted/30 transition-colors"
+              onClick={isArray ? onAdd : onAddField}
+            >
+              <Plus className="h-3 w-3 mr-1.5 text-muted-foreground" />
+              <span className="text-xs text-muted-foreground">Add Item</span>
+            </div>
+          )}
+        </>
+      )}
     </Card>
+  );
+}
+
+function SortableSection(props: any) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: props.id });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.5 : 1,
+  };
+
+  return (
+    <div ref={setNodeRef} style={style} {...attributes}>
+      <Section {...props} isDraggable dragHandleProps={listeners} />
+    </div>
   );
 }
 
@@ -224,32 +287,75 @@ function PrimitiveField({
   onChange,
   type,
   onRenameKey,
+  onDelete,
 }: {
   label: string;
   value: string | number | boolean | null;
   onChange: (v: any) => void;
   type: "string" | "number" | "boolean" | "null";
   onRenameKey?: (newName: string) => void;
+  onDelete?: () => void;
 }) {
   return (
-    <div className="grid grid-cols-3 gap-2 items-center py-1">
+    <div className="grid grid-cols-3 gap-2 items-center py-1 group">
       <KeyLabel onRename={onRenameKey}>{label}</KeyLabel>
       <div className="col-span-2">
         {type === "boolean" ? (
           <div className="flex items-center gap-2">
             <Switch checked={Boolean(value)} onCheckedChange={(v) => onChange(v)} />
             <span className="text-xs text-muted-foreground">{String(value)}</span>
+            {onDelete && (
+              <Button variant="ghost" size="sm" className="h-6 w-6 p-0 ml-auto text-destructive hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={onDelete}>
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            )}
           </div>
         ) : type === "number" ? (
-          <Input
-            type="number"
-            value={String(value)}
-            onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
-          />
+          <div className="relative">
+            <Input
+              type="number"
+              value={String(value)}
+              onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
+              className="pr-8"
+            />
+            {onDelete && (
+              <Button 
+                variant="ghost" 
+                size="sm" 
+                className="absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 p-0 text-destructive hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity" 
+                onClick={onDelete}
+              >
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            )}
+          </div>
         ) : type === "null" ? (
-          <div className="text-sm text-muted-foreground">null</div>
+          <div className="flex items-center gap-2">
+            <div className="text-sm text-muted-foreground">null</div>
+            {onDelete && (
+              <Button variant="ghost" size="sm" className="h-6 w-6 p-0 ml-auto text-destructive hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity" onClick={onDelete}>
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            )}
+          </div>
         ) : (
-          <Input value={value === null ? "" : String(value)} onChange={(e) => onChange(e.target.value)} />
+          <div className="relative">
+            <Input 
+              value={value === null ? "" : String(value)} 
+              onChange={(e) => onChange(e.target.value)}
+              className="pr-8"
+            />
+            {onDelete && (
+              <Button 
+                variant="ghost" 
+                size="sm" 
+                className="absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 p-0 text-destructive hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity" 
+                onClick={onDelete}
+              >
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -269,86 +375,133 @@ function FormFields({
   onDelete: (path: (string | number)[]) => void;
   onRenameKey?: (path: (string | number)[], oldKey: string, newKey: string) => void;
 }) {
+  const sensors = useSensors(
+    useSensor(PointerSensor),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (over && active.id !== over.id) {
+      const oldIndex = data.findIndex((_: any, idx: number) => `${path.join('.')}.${idx}` === active.id);
+      const newIndex = data.findIndex((_: any, idx: number) => `${path.join('.')}.${idx}` === over.id);
+      if (oldIndex !== -1 && newIndex !== -1) {
+        const newArray = arrayMove(data, oldIndex, newIndex);
+        onChange(path, newArray);
+      }
+    }
+  };
+
   if (Array.isArray(data)) {
+    const items = data.map((_: any, idx: number) => `${path.join('.')}.${idx}`);
+    
     return (
-      <div className="space-y-3">
-        {data.map((item, idx) => (
-          isPrimitive(item) ? (
-            <div key={idx} className="flex items-center gap-2">
-              <div className="flex-1">
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+        <SortableContext items={items} strategy={verticalListSortingStrategy}>
+          <div className="space-y-3 py-3">
+            {data.map((item, idx) => (
+              isPrimitive(item) ? (
                 <PrimitiveField
+                  key={idx}
                   label=""
                   value={item as any}
                   type={item === null ? "null" : (typeof item as any)}
                   onChange={(nv) => onChange([...path, idx], nv)}
+                  onDelete={() => onDelete([...path, idx])}
                 />
-              </div>
-              <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-destructive hover:text-destructive" onClick={() => onDelete([...path, idx])}>
-                <Trash2 className="h-3 w-3" />
-              </Button>
-            </div>
-          ) : (
-            <Card key={idx} className="mb-3 border-border/50 bg-card/50 backdrop-blur-sm">
-              <CardHeader className="py-2 px-3 flex flex-row items-center justify-end gap-2">
-                <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-destructive hover:text-destructive" onClick={() => onDelete([...path, idx])}>
-                  <Trash2 className="h-3 w-3" />
-                </Button>
-              </CardHeader>
-              <CardContent className="pt-0 pb-3 px-3">
-                <FormFields data={item} path={[...path, idx]} onChange={onChange} onDelete={onDelete} onRenameKey={onRenameKey} />
-              </CardContent>
-            </Card>
-          )
-        ))}
-        <div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              const tmpl = inferTemplateFromArray(data);
-              onChange(path, insertInArray(data, tmpl));
-            }}
-          >
-            <Plus className="h-4 w-4 mr-1" /> Add Item
-          </Button>
-        </div>
-      </div>
+              ) : (
+                <SortableSection
+                  key={idx}
+                  id={`${path.join('.')}.${idx}`}
+                  title={`Item ${idx}`}
+                  defaultOpen={true}
+                  isArray={Array.isArray(item)}
+                  isObject={typeof item === "object" && item !== null && !Array.isArray(item)}
+                  onAdd={Array.isArray(item) ? () => {
+                    const tmpl = inferTemplateFromArray(item);
+                    onChange([...path, idx], insertInArray(item, tmpl));
+                  } : undefined}
+                  onAddField={typeof item === "object" && item !== null && !Array.isArray(item) ? () => {
+                    const newKey = `field${Object.keys(item).length + 1}`;
+                    onChange([...path, idx], { ...item, [newKey]: "" });
+                  } : undefined}
+                  onDelete={() => onDelete([...path, idx])}
+                >
+                  <FormFields data={item} path={[...path, idx]} onChange={onChange} onDelete={onDelete} onRenameKey={onRenameKey} />
+                </SortableSection>
+              )
+            ))}
+          </div>
+        </SortableContext>
+      </DndContext>
     );
   }
 
   if (typeof data === "object" && data !== null) {
     const entries = Object.entries<any>(data);
+    const items = entries.map(([k]) => `${path.join('.')}.${k}`);
+
+    const handleDragEndObject = (event: DragEndEvent) => {
+      const { active, over } = event;
+      if (over && active.id !== over.id) {
+        const keys = entries.map(([k]) => k);
+        const oldIndex = keys.findIndex((k) => `${path.join('.')}.${k}` === active.id);
+        const newIndex = keys.findIndex((k) => `${path.join('.')}.${k}` === over.id);
+        if (oldIndex !== -1 && newIndex !== -1) {
+          const newKeys = arrayMove(keys, oldIndex, newIndex);
+          const newObj: any = {};
+          newKeys.forEach((k) => {
+            newObj[k] = data[k];
+          });
+          onChange(path, newObj);
+        }
+      }
+    };
+
     return (
-      <div className="space-y-2">
-        {entries.length === 0 && <div className="text-sm text-muted-foreground">(empty object)</div>}
-        {entries.map(([k, v]) => (
-          <div key={k}>
-            {isPrimitive(v) ? (
-              <PrimitiveField
-                label={k}
-                value={v as any}
-                type={v === null ? "null" : (typeof v as any)}
-                onChange={(nv) => onChange([...path, k], nv)}
-                onRenameKey={onRenameKey ? (newKey) => onRenameKey(path, k, newKey) : undefined}
-              />
-            ) : (
-              <Section
-                title={k}
-                defaultOpen={true}
-                isArray={Array.isArray(v)}
-                onAdd={Array.isArray(v) ? () => {
-                  const tmpl = inferTemplateFromArray(v);
-                  onChange([...path, k], insertInArray(v, tmpl));
-                } : undefined}
-                onDelete={() => onDelete([...path, k])}
-                onRename={onRenameKey ? (newKey) => onRenameKey(path, k, newKey) : undefined}
-              >
-                <FormFields data={v} path={[...path, k]} onChange={onChange} onDelete={onDelete} onRenameKey={onRenameKey} />
-              </Section>
-            )}
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEndObject}>
+        <SortableContext items={items} strategy={verticalListSortingStrategy}>
+          <div className="space-y-2 py-3">
+            {entries.length === 0 && <div className="text-sm text-muted-foreground">(empty object)</div>}
+            {entries.map(([k, v]) => (
+              <div key={k}>
+                {isPrimitive(v) ? (
+                  <PrimitiveField
+                    label={k}
+                    value={v as any}
+                    type={v === null ? "null" : (typeof v as any)}
+                    onChange={(nv) => onChange([...path, k], nv)}
+                    onRenameKey={onRenameKey ? (newKey) => onRenameKey(path, k, newKey) : undefined}
+                    onDelete={() => onDelete([...path, k])}
+                  />
+                ) : (
+                  <SortableSection
+                    id={`${path.join('.')}.${k}`}
+                    title={k}
+                    defaultOpen={true}
+                    isArray={Array.isArray(v)}
+                    isObject={typeof v === "object" && v !== null && !Array.isArray(v)}
+                    onAdd={Array.isArray(v) ? () => {
+                      const tmpl = inferTemplateFromArray(v);
+                      onChange([...path, k], insertInArray(v, tmpl));
+                    } : undefined}
+                    onAddField={typeof v === "object" && v !== null && !Array.isArray(v) ? () => {
+                      const newKey = `field${Object.keys(v).length + 1}`;
+                      onChange([...path, k], { ...v, [newKey]: "" });
+                    } : undefined}
+                    onDelete={() => onDelete([...path, k])}
+                    onRename={onRenameKey ? (newKey: string) => onRenameKey(path, k, newKey) : undefined}
+                  >
+                    <FormFields data={v} path={[...path, k]} onChange={onChange} onDelete={onDelete} onRenameKey={onRenameKey} />
+                  </SortableSection>
+                )}
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </SortableContext>
+      </DndContext>
     );
   }
 
@@ -598,7 +751,7 @@ export default function App() {
               <p className="text-xs text-muted-foreground">JSON · TOML · YAML</p>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="hidden md:flex gap-2">
             <Button
               variant="ghost"
               size="icon"
@@ -615,6 +768,45 @@ export default function App() {
               <Download className="h-4 w-4 mr-1" />Download
             </Button>
           </div>
+          <div className="md:hidden flex gap-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setDarkMode(!darkMode)}
+              className="rounded-full"
+            >
+              {darkMode ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon">
+                  <Menu className="h-5 w-5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={loadSample}>
+                  <Rows3 className="h-4 w-4 mr-2" />
+                  Sample
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={beautify}>
+                  Format
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={reset}>
+                  <RefreshCcw className="h-4 w-4 mr-2" />
+                  Reset
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={copy}>
+                  <Copy className="h-4 w-4 mr-2" />
+                  Copy
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={download}>
+                  <Download className="h-4 w-4 mr-2" />
+                  Download
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
 
         {parseErr && (
@@ -625,8 +817,8 @@ export default function App() {
         )}
 
         <div ref={containerRef} className="relative flex-1 flex rounded-xl overflow-hidden border border-border/50 bg-card/30 backdrop-blur-xl shadow-2xl">
-          <div className="h-full" style={{ width: `${leftWidth}%` }}>
-            <div className="h-full flex flex-col">
+          <div className="hidden md:flex h-full" style={{ width: `${leftWidth}%` }}>
+            <div className="h-full flex flex-col flex-1">
               <div className="h-14 px-4 py-3 flex items-center justify-between border-b border-border/50 bg-muted/20">
                 <div className="flex gap-1 p-1 rounded-lg bg-background/50 border border-border/50">
                   {(["json", "toml", "yaml"] as Format[]).map((fmt) => (
@@ -658,15 +850,12 @@ export default function App() {
                     </div>
                   </div>
                   <div className="flex-1 relative overflow-hidden">
-                    <div className="absolute inset-0 overflow-auto editor-scroll" style={{
-                      scrollbarWidth: 'thin',
-                      scrollbarColor: 'rgb(from var(--muted-foreground) r g b / 0.5) transparent',
-                    }}>
-                      <div className="relative min-h-full">
+                    <div className="absolute inset-0 overflow-auto editor-scroll">
+                      <div className="relative" style={{ minHeight: '100%' }}>
                         <textarea
                           value={text}
                           onChange={(e) => setText(e.target.value)}
-                          className="absolute inset-0 w-full h-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
+                          className="absolute inset-0 w-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
                           spellCheck={false}
                           placeholder={`Enter ${format.toUpperCase()} here...`}
                           style={{
@@ -676,6 +865,36 @@ export default function App() {
                             color: 'transparent',
                             caretColor: 'var(--foreground)',
                             WebkitTextFillColor: 'transparent',
+                            height: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px`,
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const textarea = e.currentTarget;
+                              const start = textarea.selectionStart;
+                              const end = textarea.selectionEnd;
+                              const value = textarea.value;
+                              const lines = value.substring(0, start).split('\n');
+                              const currentLine = lines[lines.length - 1];
+                              const indent = currentLine.match(/^\s*/)?.[0] || '';
+                              const newText = value.substring(0, start) + '\n' + indent + value.substring(end);
+                              setText(newText);
+                              setTimeout(() => {
+                                textarea.selectionStart = textarea.selectionEnd = start + 1 + indent.length;
+                              }, 0);
+                            } else if (e.key === 'Tab') {
+                              e.preventDefault();
+                              const textarea = e.currentTarget;
+                              const start = textarea.selectionStart;
+                              const end = textarea.selectionEnd;
+                              const value = textarea.value;
+                              const spaces = '  ';
+                              const newText = value.substring(0, start) + spaces + value.substring(end);
+                              setText(newText);
+                              setTimeout(() => {
+                                textarea.selectionStart = textarea.selectionEnd = start + spaces.length;
+                              }, 0);
+                            }
                           }}
                           onScroll={(e) => {
                             const scrollContainer = e.currentTarget.parentElement?.parentElement;
@@ -689,12 +908,13 @@ export default function App() {
                             }
                           }}
                         />
-                        <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none p-4" style={{
+                        <div className="absolute inset-0 w-full overflow-hidden pointer-events-none p-4" style={{
                           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
                           fontSize: '14px',
                           lineHeight: '21px',
                           whiteSpace: 'pre-wrap',
                           wordWrap: 'break-word',
+                          height: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px`,
                         }}>
                           <SyntaxHighlighter
                             language={format}
@@ -733,11 +953,11 @@ export default function App() {
 
           <div
             onMouseDown={onMouseDown}
-            className="w-1 cursor-col-resize bg-gradient-to-b from-border/30 via-primary/20 to-border/30 hover:w-1.5 hover:from-primary/50 hover:via-primary hover:to-primary/50 transition-all"
+            className="hidden md:block w-1 cursor-col-resize bg-gradient-to-b from-border/30 via-primary/20 to-border/30 hover:w-1.5 hover:from-primary/50 hover:via-primary hover:to-primary/50 transition-all"
           />
 
-          <div className="flex-1">
-            <div className="h-full flex flex-col">
+          <div className="hidden md:flex flex-1">
+            <div className="h-full flex flex-col flex-1">
               <div className="h-14 px-4 py-3 flex items-center border-b border-border/50 bg-muted/20">
                 <span className="text-muted-foreground uppercase tracking-wider" style={{ fontSize: '0.75em' }}>Preview</span>
               </div>
@@ -750,6 +970,275 @@ export default function App() {
               </div>
             </div>
           </div>
+
+          <Tabs defaultValue="json" className="flex md:hidden flex-col h-full w-full" onValueChange={(v) => {
+            if (v !== "preview") {
+              changeFormat(v as Format);
+            }
+          }}>
+            <div className="h-14 px-4 py-3 flex items-center justify-center border-b border-border/50 bg-muted/20">
+              <TabsList>
+                <TabsTrigger value="json">JSON</TabsTrigger>
+                <TabsTrigger value="toml">TOML</TabsTrigger>
+                <TabsTrigger value="yaml">YAML</TabsTrigger>
+                <TabsTrigger value="preview">Preview</TabsTrigger>
+              </TabsList>
+            </div>
+
+            <TabsContent value="json" className="flex-1 mt-0 overflow-hidden">
+              <div className="h-full flex">
+                <div className="w-12 bg-muted/30 flex-shrink-0 flex flex-col">
+                  <div className="font-mono text-sm text-muted-foreground/50 text-right pr-2 pt-4 pb-4 select-none flex-1" style={{
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                    fontSize: '14px',
+                    lineHeight: '21px',
+                  }}>
+                    {text.split('\n').map((_, i) => (
+                      <div key={i} style={{ height: '21px' }}>{i + 1}</div>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex-1 relative overflow-hidden">
+                    <div className="absolute inset-0 overflow-auto editor-scroll">
+                    <div className="relative min-h-full">
+                      <textarea
+                        value={text}
+                        onChange={(e) => setText(e.target.value)}
+                        className="absolute inset-0 w-full h-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
+                        spellCheck={false}
+                        placeholder={`Enter ${format.toUpperCase()} here...`}
+                        style={{
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                          fontSize: '14px',
+                          lineHeight: '21px',
+                          color: 'transparent',
+                          caretColor: 'var(--foreground)',
+                          WebkitTextFillColor: 'transparent',
+                        }}
+                        onScroll={(e) => {
+                          const scrollContainer = e.currentTarget.parentElement?.parentElement;
+                          if (scrollContainer) {
+                            scrollContainer.scrollTop = e.currentTarget.scrollTop;
+                            scrollContainer.scrollLeft = e.currentTarget.scrollLeft;
+                          }
+                          const lineNumbersContainer = e.currentTarget.parentElement?.parentElement?.parentElement?.previousElementSibling;
+                          if (lineNumbersContainer) {
+                            (lineNumbersContainer.firstElementChild as HTMLElement).style.transform = `translateY(-${e.currentTarget.scrollTop}px)`;
+                          }
+                        }}
+                      />
+                      <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none p-4" style={{
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                        fontSize: '14px',
+                        lineHeight: '21px',
+                        whiteSpace: 'pre-wrap',
+                        wordWrap: 'break-word',
+                      }}>
+                        <SyntaxHighlighter
+                          language={format}
+                          style={darkMode ? nord : materialLight}
+                          showLineNumbers={false}
+                          PreTag="div"
+                          CodeTag="div"
+                          customStyle={{
+                            margin: 0,
+                            padding: 0,
+                            background: 'transparent',
+                            fontSize: '14px',
+                            lineHeight: '21px',
+                            whiteSpace: 'pre-wrap',
+                            wordWrap: 'break-word',
+                          }}
+                          codeTagProps={{
+                            style: {
+                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                              fontSize: '14px',
+                              lineHeight: '21px',
+                              display: 'block',
+                            }
+                          }}
+                        >
+                          {text || ' '}
+                        </SyntaxHighlighter>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="toml" className="flex-1 mt-0 overflow-hidden">
+              <div className="h-full flex">
+                <div className="w-12 bg-muted/30 flex-shrink-0 flex flex-col">
+                  <div className="font-mono text-sm text-muted-foreground/50 text-right pr-2 pt-4 pb-4 select-none flex-1" style={{
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                    fontSize: '14px',
+                    lineHeight: '21px',
+                  }}>
+                    {text.split('\n').map((_, i) => (
+                      <div key={i} style={{ height: '21px' }}>{i + 1}</div>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex-1 relative overflow-hidden">
+                    <div className="absolute inset-0 overflow-auto editor-scroll">
+                    <div className="relative min-h-full">
+                      <textarea
+                        value={text}
+                        onChange={(e) => setText(e.target.value)}
+                        className="absolute inset-0 w-full h-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
+                        spellCheck={false}
+                        placeholder={`Enter ${format.toUpperCase()} here...`}
+                        style={{
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                          fontSize: '14px',
+                          lineHeight: '21px',
+                          color: 'transparent',
+                          caretColor: 'var(--foreground)',
+                          WebkitTextFillColor: 'transparent',
+                        }}
+                        onScroll={(e) => {
+                          const scrollContainer = e.currentTarget.parentElement?.parentElement;
+                          if (scrollContainer) {
+                            scrollContainer.scrollTop = e.currentTarget.scrollTop;
+                            scrollContainer.scrollLeft = e.currentTarget.scrollLeft;
+                          }
+                          const lineNumbersContainer = e.currentTarget.parentElement?.parentElement?.parentElement?.previousElementSibling;
+                          if (lineNumbersContainer) {
+                            (lineNumbersContainer.firstElementChild as HTMLElement).style.transform = `translateY(-${e.currentTarget.scrollTop}px)`;
+                          }
+                        }}
+                      />
+                      <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none p-4" style={{
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                        fontSize: '14px',
+                        lineHeight: '21px',
+                        whiteSpace: 'pre-wrap',
+                        wordWrap: 'break-word',
+                      }}>
+                        <SyntaxHighlighter
+                          language={format}
+                          style={darkMode ? nord : materialLight}
+                          showLineNumbers={false}
+                          PreTag="div"
+                          CodeTag="div"
+                          customStyle={{
+                            margin: 0,
+                            padding: 0,
+                            background: 'transparent',
+                            fontSize: '14px',
+                            lineHeight: '21px',
+                            whiteSpace: 'pre-wrap',
+                            wordWrap: 'break-word',
+                          }}
+                          codeTagProps={{
+                            style: {
+                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                              fontSize: '14px',
+                              lineHeight: '21px',
+                              display: 'block',
+                            }
+                          }}
+                        >
+                          {text || ' '}
+                        </SyntaxHighlighter>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="yaml" className="flex-1 mt-0 overflow-hidden">
+              <div className="h-full flex">
+                <div className="w-12 bg-muted/30 flex-shrink-0 flex flex-col">
+                  <div className="font-mono text-sm text-muted-foreground/50 text-right pr-2 pt-4 pb-4 select-none flex-1" style={{
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                    fontSize: '14px',
+                    lineHeight: '21px',
+                  }}>
+                    {text.split('\n').map((_, i) => (
+                      <div key={i} style={{ height: '21px' }}>{i + 1}</div>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex-1 relative overflow-hidden">
+                    <div className="absolute inset-0 overflow-auto editor-scroll">
+                    <div className="relative min-h-full">
+                      <textarea
+                        value={text}
+                        onChange={(e) => setText(e.target.value)}
+                        className="absolute inset-0 w-full h-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
+                        spellCheck={false}
+                        placeholder={`Enter ${format.toUpperCase()} here...`}
+                        style={{
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                          fontSize: '14px',
+                          lineHeight: '21px',
+                          color: 'transparent',
+                          caretColor: 'var(--foreground)',
+                          WebkitTextFillColor: 'transparent',
+                        }}
+                        onScroll={(e) => {
+                          const scrollContainer = e.currentTarget.parentElement?.parentElement;
+                          if (scrollContainer) {
+                            scrollContainer.scrollTop = e.currentTarget.scrollTop;
+                            scrollContainer.scrollLeft = e.currentTarget.scrollLeft;
+                          }
+                          const lineNumbersContainer = e.currentTarget.parentElement?.parentElement?.parentElement?.previousElementSibling;
+                          if (lineNumbersContainer) {
+                            (lineNumbersContainer.firstElementChild as HTMLElement).style.transform = `translateY(-${e.currentTarget.scrollTop}px)`;
+                          }
+                        }}
+                      />
+                      <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none p-4" style={{
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                        fontSize: '14px',
+                        lineHeight: '21px',
+                        whiteSpace: 'pre-wrap',
+                        wordWrap: 'break-word',
+                      }}>
+                        <SyntaxHighlighter
+                          language={format}
+                          style={darkMode ? nord : materialLight}
+                          showLineNumbers={false}
+                          PreTag="div"
+                          CodeTag="div"
+                          customStyle={{
+                            margin: 0,
+                            padding: 0,
+                            background: 'transparent',
+                            fontSize: '14px',
+                            lineHeight: '21px',
+                            whiteSpace: 'pre-wrap',
+                            wordWrap: 'break-word',
+                          }}
+                          codeTagProps={{
+                            style: {
+                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                              fontSize: '14px',
+                              lineHeight: '21px',
+                              display: 'block',
+                            }
+                          }}
+                        >
+                          {text || ' '}
+                        </SyntaxHighlighter>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="preview" className="flex-1 mt-0 overflow-hidden p-4">
+              <ScrollArea className="h-full">
+                <div className="pr-2">
+                  <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} />
+                </div>
+              </ScrollArea>
+            </TabsContent>
+          </Tabs>
         </div>
 
         <div className="text-muted-foreground text-center space-y-1 pb-2" style={{ fontSize: '0.75em' }}>
