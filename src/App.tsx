@@ -132,8 +132,8 @@ function KeyLabel({ children, onRename }: { children: React.ReactNode; onRename?
   }
 
   return (
-    <Label 
-      className="text-sm font-medium text-foreground/70 cursor-pointer hover:text-foreground" 
+    <Label
+      className="text-sm font-medium text-foreground/70 cursor-pointer hover:text-foreground"
       onClick={() => onRename && setEditing(true)}
     >
       {children}
@@ -141,17 +141,17 @@ function KeyLabel({ children, onRename }: { children: React.ReactNode; onRename?
   );
 }
 
-function Section({ 
-  title, 
-  children, 
-  defaultOpen = true, 
-  onDelete, 
-  onAdd, 
+function Section({
+  title,
+  children,
+  defaultOpen = true,
+  onDelete,
+  onAdd,
   isArray,
   onRename
-}: { 
-  title: string; 
-  children: React.ReactNode; 
+}: {
+  title: string;
+  children: React.ReactNode;
   defaultOpen?: boolean;
   onDelete?: () => void;
   onAdd?: () => void;
@@ -193,8 +193,8 @@ function Section({
             autoFocus
           />
         ) : (
-          <CardTitle 
-            className="text-sm font-semibold tracking-tight flex-1 cursor-pointer hover:text-primary" 
+          <CardTitle
+            className="text-sm font-semibold tracking-tight flex-1 cursor-pointer hover:text-primary"
             onClick={() => onRename && setEditing(true)}
           >
             {title}
@@ -332,8 +332,8 @@ function FormFields({
                 onRenameKey={onRenameKey ? (newKey) => onRenameKey(path, k, newKey) : undefined}
               />
             ) : (
-              <Section 
-                title={k} 
+              <Section
+                title={k}
                 defaultOpen={true}
                 isArray={Array.isArray(v)}
                 onAdd={Array.isArray(v) ? () => {
@@ -365,7 +365,7 @@ function FormFields({
 export default function App() {
   const [darkMode, setDarkMode] = useState(() => {
     if (typeof window !== "undefined") {
-      return localStorage.getItem("theme") === "dark" || 
+      return localStorage.getItem("theme") === "dark" ||
         (!localStorage.getItem("theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
     }
     return false;
@@ -445,7 +445,31 @@ export default function App() {
     debounceRef.current = window.setTimeout(() => {
       try {
         const parsed = safeParse(text, format);
-        setJsonObj(parsed);
+        if (format === "toml") {
+          const preserveOrder = (obj: any, template: any): any => {
+            if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) {
+              return obj;
+            }
+            if (typeof template !== 'object' || template === null || Array.isArray(template)) {
+              return obj;
+            }
+            const result: any = {};
+            for (const key of Object.keys(template)) {
+              if (key in obj) {
+                result[key] = preserveOrder(obj[key], template[key]);
+              }
+            }
+            for (const key of Object.keys(obj)) {
+              if (!(key in result)) {
+                result[key] = obj[key];
+              }
+            }
+            return result;
+          };
+          setJsonObj(preserveOrder(parsed, jsonObj));
+        } else {
+          setJsonObj(parsed);
+        }
         setParseErr(null);
       } catch (e: any) {
         setParseErr(e.message);
@@ -454,7 +478,7 @@ export default function App() {
     return () => {
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
     };
-  }, [text, format]);
+  }, [text, format, jsonObj]);
 
   const setJsonObjAndText = useCallback((obj: any) => {
     setJsonObj(obj);
@@ -480,17 +504,17 @@ export default function App() {
   const onRenameKey = useCallback(
     (path: (string | number)[], oldKey: string, newKey: string) => {
       if (oldKey === newKey) return;
-      
+
       const getAtPath = (obj: any, p: (string | number)[]): any => {
         return p.reduce((acc, key) => acc?.[key], obj);
       };
-      
+
       const parent = getAtPath(jsonObj, path);
       if (typeof parent !== 'object' || parent === null || Array.isArray(parent)) return;
-      
+
       const { [oldKey]: value } = parent;
       const newParent: any = {};
-      
+
       for (const key of Object.keys(parent)) {
         if (key === oldKey) {
           newParent[newKey] = value;
@@ -498,7 +522,7 @@ export default function App() {
           newParent[key] = parent[key];
         }
       }
-      
+
       const updated = setAtPath(jsonObj, path, newParent);
       setJsonObjAndText(updated);
     },
@@ -550,9 +574,8 @@ export default function App() {
 
   const changeFormat = (newFormat: Format) => {
     try {
-      const parsed = safeParse(text, format);
       setFormat(newFormat);
-      setText(safeStringify(parsed, newFormat));
+      setText(safeStringify(jsonObj, newFormat));
     } catch {
       setFormat(newFormat);
     }
@@ -563,31 +586,33 @@ export default function App() {
       <div className="max-w-[1600px] mx-auto h-full flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-lg bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center border border-primary/20">
-              <span className="text-lg">⚡</span>
-            </div>
+            <img
+              src={darkMode ? "/logo-dark.svg" : "/logo-light.svg"}
+              alt="Logo"
+              className="h-10 w-10"
+            />
             <div>
               <h1 className="text-xl font-bold bg-gradient-to-r from-foreground to-foreground/60 bg-clip-text text-transparent">
-                Universal Data Viewer
+                Thinking in Data
               </h1>
-              <p className="text-xs text-muted-foreground">JSON · YAML · TOML</p>
+              <p className="text-xs text-muted-foreground">JSON · TOML · YAML</p>
             </div>
           </div>
           <div className="flex gap-2">
-            <Button 
-              variant="ghost" 
+            <Button
+              variant="ghost"
               size="icon"
               onClick={() => setDarkMode(!darkMode)}
               className="rounded-full"
             >
               {darkMode ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
             </Button>
-            <Button variant="secondary" onClick={loadSample}><Rows3 className="h-4 w-4 mr-1"/>Sample</Button>
-            <Button variant="secondary" onClick={beautify}>✨ Format</Button>
-            <Button variant="secondary" onClick={reset}><RefreshCcw className="h-4 w-4 mr-1"/>Reset</Button>
-            <Button variant="secondary" onClick={copy}><Copy className="h-4 w-4 mr-1"/>Copy</Button>
+            <Button variant="secondary" onClick={loadSample}><Rows3 className="h-4 w-4 mr-1" />Sample</Button>
+            <Button variant="secondary" onClick={beautify}>Format</Button>
+            <Button variant="secondary" onClick={reset}><RefreshCcw className="h-4 w-4 mr-1" />Reset</Button>
+            <Button variant="secondary" onClick={copy}><Copy className="h-4 w-4 mr-1" />Copy</Button>
             <Button variant="default" onClick={download} className="bg-gradient-to-r from-primary to-primary/80">
-              <Download className="h-4 w-4 mr-1"/>Download
+              <Download className="h-4 w-4 mr-1" />Download
             </Button>
           </div>
         </div>
@@ -604,15 +629,14 @@ export default function App() {
             <div className="h-full flex flex-col">
               <div className="h-14 px-4 py-3 flex items-center justify-between border-b border-border/50 bg-muted/20">
                 <div className="flex gap-1 p-1 rounded-lg bg-background/50 border border-border/50">
-                  {(["json", "yaml", "toml"] as Format[]).map((fmt) => (
+                  {(["json", "toml", "yaml"] as Format[]).map((fmt) => (
                     <button
                       key={fmt}
                       onClick={() => changeFormat(fmt)}
-                      className={`px-3 py-1 font-medium rounded-md transition-all ${
-                        format === fmt
-                          ? "bg-primary text-primary-foreground shadow-sm"
-                          : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                      }`}
+                      className={`px-3 py-1 font-medium rounded-md transition-all ${format === fmt
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                        }`}
                     >
                       {fmt.toUpperCase()}
                     </button>
@@ -622,8 +646,8 @@ export default function App() {
               </div>
               <div className="flex-1 relative">
                 <div className="absolute inset-0 flex">
-                  <div className="w-12 bg-muted/30 flex-shrink-0 overflow-hidden">
-                    <div className="font-mono text-sm text-muted-foreground/50 text-right pr-2 pt-4 select-none" style={{
+                  <div className="w-12 bg-muted/30 flex-shrink-0 flex flex-col">
+                    <div className="font-mono text-sm text-muted-foreground/50 text-right pr-2 pt-4 pb-4 select-none flex-1" style={{
                       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
                       fontSize: '14px',
                       lineHeight: '21px',
@@ -633,66 +657,73 @@ export default function App() {
                       ))}
                     </div>
                   </div>
-                  <div className="flex-1 relative">
-                    <textarea
-                      value={text}
-                      onChange={(e) => setText(e.target.value)}
-                      className="absolute inset-0 w-full h-full font-mono resize-none bg-transparent outline-none p-4"
-                      spellCheck={false}
-                      placeholder={`Enter ${format.toUpperCase()} here...`}
-                      style={{ 
-                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                        fontSize: '14px',
-                        lineHeight: '21px',
-                        color: 'transparent',
-                        caretColor: 'var(--foreground)',
-                        WebkitTextFillColor: 'transparent',
-                      }}
-                      onScroll={(e) => {
-                        const highlighter = e.currentTarget.nextElementSibling;
-                        if (highlighter) {
-                          highlighter.scrollTop = e.currentTarget.scrollTop;
-                          highlighter.scrollLeft = e.currentTarget.scrollLeft;
-                        }
-                        const lineNumbers = e.currentTarget.parentElement?.previousElementSibling?.firstElementChild;
-                        if (lineNumbers) {
-                          (lineNumbers as HTMLElement).style.transform = `translateY(-${e.currentTarget.scrollTop}px)`;
-                        }
-                      }}
-                    />
-                    <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none p-4" style={{
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                      fontSize: '14px',
-                      lineHeight: '21px',
-                      whiteSpace: 'pre-wrap',
-                      wordWrap: 'break-word',
+                  <div className="flex-1 relative overflow-hidden">
+                    <div className="absolute inset-0 overflow-auto editor-scroll" style={{
+                      scrollbarWidth: 'thin',
+                      scrollbarColor: 'rgb(from var(--muted-foreground) r g b / 0.5) transparent',
                     }}>
-                      <SyntaxHighlighter
-                        language={format}
-                        style={darkMode ? nord : materialLight}
-                        showLineNumbers={false}
-                        PreTag="div"
-                        CodeTag="div"
-                        customStyle={{
-                          margin: 0,
-                          padding: 0,
-                          background: 'transparent',
+                      <div className="relative min-h-full">
+                        <textarea
+                          value={text}
+                          onChange={(e) => setText(e.target.value)}
+                          className="absolute inset-0 w-full h-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
+                          spellCheck={false}
+                          placeholder={`Enter ${format.toUpperCase()} here...`}
+                          style={{
+                            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                            fontSize: '14px',
+                            lineHeight: '21px',
+                            color: 'transparent',
+                            caretColor: 'var(--foreground)',
+                            WebkitTextFillColor: 'transparent',
+                          }}
+                          onScroll={(e) => {
+                            const scrollContainer = e.currentTarget.parentElement?.parentElement;
+                            if (scrollContainer) {
+                              scrollContainer.scrollTop = e.currentTarget.scrollTop;
+                              scrollContainer.scrollLeft = e.currentTarget.scrollLeft;
+                            }
+                            const lineNumbersContainer = e.currentTarget.parentElement?.parentElement?.parentElement?.previousElementSibling;
+                            if (lineNumbersContainer) {
+                              (lineNumbersContainer.firstElementChild as HTMLElement).style.transform = `translateY(-${e.currentTarget.scrollTop}px)`;
+                            }
+                          }}
+                        />
+                        <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none p-4" style={{
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
                           fontSize: '14px',
                           lineHeight: '21px',
                           whiteSpace: 'pre-wrap',
                           wordWrap: 'break-word',
-                        }}
-                        codeTagProps={{
-                          style: {
-                            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                            fontSize: '14px',
-                            lineHeight: '21px',
-                            display: 'block',
-                          }
-                        }}
-                      >
-                        {text || ' '}
-                      </SyntaxHighlighter>
+                        }}>
+                          <SyntaxHighlighter
+                            language={format}
+                            style={darkMode ? nord : materialLight}
+                            showLineNumbers={false}
+                            PreTag="div"
+                            CodeTag="div"
+                            customStyle={{
+                              margin: 0,
+                              padding: 0,
+                              background: 'transparent',
+                              fontSize: '14px',
+                              lineHeight: '21px',
+                              whiteSpace: 'pre-wrap',
+                              wordWrap: 'break-word',
+                            }}
+                            codeTagProps={{
+                              style: {
+                                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                                fontSize: '14px',
+                                lineHeight: '21px',
+                                display: 'block',
+                              }
+                            }}
+                          >
+                            {text || ' '}
+                          </SyntaxHighlighter>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -722,7 +753,7 @@ export default function App() {
         </div>
 
         <div className="text-muted-foreground text-center space-y-1 pb-2" style={{ fontSize: '0.75em' }}>
-          <p>💡 Switch between JSON, YAML, and TOML formats · Drag the divider to resize · Edit either side for live sync</p>
+          <p>Switch between JSON, YAML, and TOML formats · Drag the divider to resize · Edit either side for live sync</p>
         </div>
       </div>
     </div>

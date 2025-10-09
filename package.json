@@ -1,5 +1,5 @@
 {
-  "name": "jay",
+  "name": "jty",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -27,6 +27,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.36.0",
+    "@tauri-apps/cli": "^2.8.4",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^24.7.0",
     "@types/react": "^19.1.16",
