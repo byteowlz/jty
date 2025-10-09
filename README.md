@@ -1,3 +1,5 @@
+![banner](banner.png)
+
 # jty
 
 A universal data viewer and editor for JSON, YAML, and TOML formats.
