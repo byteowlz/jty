@@ -8,6 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Copy, Download, RefreshCcw, Rows3, ChevronDown, ChevronRight, Plus, Trash2, Moon, Sun, Menu, GripVertical } from "lucide-react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { nord, materialLight } from "react-syntax-highlighter/dist/esm/styles/prism";
@@ -515,6 +516,82 @@ function FormFields({
   );
 }
 
+const LineNumbers = React.memo(({ text }: { text: string }) => {
+  const lines = useMemo(() => text.split('\n'), [text]);
+  return (
+    <div className="font-mono text-sm text-muted-foreground/50 text-right pr-2 pt-4 pb-4 select-none pointer-events-none" style={{
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+      fontSize: '14px',
+      lineHeight: '21px',
+    }}>
+      {lines.map((_, i) => (
+        <div key={i} style={{ height: '21px' }}>{i + 1}</div>
+      ))}
+    </div>
+  );
+});
+LineNumbers.displayName = 'LineNumbers';
+
+const SyntaxHighlight = React.memo(({ text, format, darkMode, isTyping }: { text: string; format: Format; darkMode: boolean; isTyping: boolean }) => {
+  const lineCount = useMemo(() => text.split('\n').length, [text]);
+  const height = useMemo(() => Math.max(lineCount * 21 + 32, window.innerHeight), [lineCount]);
+  
+  if (isTyping && text.length > 10000) {
+    return (
+      <div className="absolute inset-0 w-full overflow-hidden pointer-events-none p-4" style={{
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+        fontSize: '14px',
+        lineHeight: '21px',
+        whiteSpace: 'pre-wrap',
+        wordWrap: 'break-word',
+        height: `${height}px`,
+        color: 'var(--foreground)',
+      }}>
+        {text}
+      </div>
+    );
+  }
+  
+  return (
+    <div className="absolute inset-0 w-full overflow-hidden pointer-events-none p-4" style={{
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+      fontSize: '14px',
+      lineHeight: '21px',
+      whiteSpace: 'pre-wrap',
+      wordWrap: 'break-word',
+      height: `${height}px`,
+    }}>
+      <SyntaxHighlighter
+        language={format}
+        style={darkMode ? nord : materialLight}
+        showLineNumbers={false}
+        PreTag="div"
+        CodeTag="div"
+        customStyle={{
+          margin: 0,
+          padding: 0,
+          background: 'transparent',
+          fontSize: '14px',
+          lineHeight: '21px',
+          whiteSpace: 'pre-wrap',
+          wordWrap: 'break-word',
+        }}
+        codeTagProps={{
+          style: {
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+            fontSize: '14px',
+            lineHeight: '21px',
+            display: 'block',
+          }
+        }}
+      >
+        {text || ' '}
+      </SyntaxHighlighter>
+    </div>
+  );
+});
+SyntaxHighlight.displayName = 'SyntaxHighlight';
+
 export default function App() {
   const [darkMode, setDarkMode] = useState(() => {
     if (typeof window !== "undefined") {
@@ -591,51 +668,72 @@ export default function App() {
   const [jsonObj, setJsonObj] = useState<any>(sample);
   const [text, setText] = useState<string>(safeStringify(sample, "json"));
   const [parseErr, setParseErr] = useState<string | null>(null);
+  const [isTyping, setIsTyping] = useState(false);
+  const [isParsing, setIsParsing] = useState(false);
+  const formatCacheRef = useRef<Map<Format, string>>(new Map([["json", safeStringify(sample, "json")]]));
 
   const debounceRef = useRef<number | null>(null);
+  const typingTimeoutRef = useRef<number | null>(null);
+  
   useEffect(() => {
+    setIsTyping(true);
+    setIsParsing(true);
+    
+    if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = window.setTimeout(() => {
+      setIsTyping(false);
+    }, 500);
+    
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     debounceRef.current = window.setTimeout(() => {
-      try {
-        const parsed = safeParse(text, format);
-        if (format === "toml") {
-          const preserveOrder = (obj: any, template: any): any => {
-            if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) {
-              return obj;
-            }
-            if (typeof template !== 'object' || template === null || Array.isArray(template)) {
-              return obj;
-            }
-            const result: any = {};
-            for (const key of Object.keys(template)) {
-              if (key in obj) {
-                result[key] = preserveOrder(obj[key], template[key]);
+      requestAnimationFrame(() => {
+        try {
+          const parsed = safeParse(text, format);
+          if (format === "toml") {
+            const preserveOrder = (obj: any, template: any): any => {
+              if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) {
+                return obj;
               }
-            }
-            for (const key of Object.keys(obj)) {
-              if (!(key in result)) {
-                result[key] = obj[key];
+              if (typeof template !== 'object' || template === null || Array.isArray(template)) {
+                return obj;
               }
-            }
-            return result;
-          };
-          setJsonObj(preserveOrder(parsed, jsonObj));
-        } else {
-          setJsonObj(parsed);
+              const result: any = {};
+              for (const key of Object.keys(template)) {
+                if (key in obj) {
+                  result[key] = preserveOrder(obj[key], template[key]);
+                }
+              }
+              for (const key of Object.keys(obj)) {
+                if (!(key in result)) {
+                  result[key] = obj[key];
+                }
+              }
+              return result;
+            };
+            setJsonObj(preserveOrder(parsed, jsonObj));
+          } else {
+            setJsonObj(parsed);
+          }
+          setParseErr(null);
+        } catch (e: any) {
+          setParseErr(e.message);
+        } finally {
+          setIsParsing(false);
         }
-        setParseErr(null);
-      } catch (e: any) {
-        setParseErr(e.message);
-      }
-    }, 250);
+      });
+    }, 300);
     return () => {
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
+      if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
     };
-  }, [text, format, jsonObj]);
+  }, [text, format]);
 
   const setJsonObjAndText = useCallback((obj: any) => {
     setJsonObj(obj);
-    setText(safeStringify(obj, format));
+    const newText = safeStringify(obj, format);
+    setText(newText);
+    formatCacheRef.current.clear();
+    formatCacheRef.current.set(format, newText);
   }, [format]);
 
   const onChangeAtPath = useCallback(
@@ -725,14 +823,30 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const changeFormat = (newFormat: Format) => {
-    try {
+  const changeFormat = useCallback((newFormat: Format) => {
+    if (newFormat === format) return;
+
+    const currentText = text;
+    formatCacheRef.current.set(format, currentText);
+
+    if (formatCacheRef.current.has(newFormat)) {
       setFormat(newFormat);
-      setText(safeStringify(jsonObj, newFormat));
-    } catch {
-      setFormat(newFormat);
+      setText(formatCacheRef.current.get(newFormat)!);
+      return;
     }
-  };
+
+    try {
+      const parsed = safeParse(currentText, format);
+      setJsonObj(parsed);
+      const newText = safeStringify(parsed, newFormat);
+      setFormat(newFormat);
+      setText(newText);
+      formatCacheRef.current.set(newFormat, newText);
+      setParseErr(null);
+    } catch (error: any) {
+      setParseErr(error?.message ?? "Unable to convert between formats.");
+    }
+  }, [format, text]);
 
   return (
     <div className="h-screen w-full p-4 bg-gradient-to-br from-background via-background to-muted/20">
@@ -838,19 +952,19 @@ export default function App() {
               </div>
               <div className="flex-1 relative">
                 <div className="absolute inset-0 flex">
-                  <div className="w-12 bg-muted/30 flex-shrink-0 flex flex-col">
-                    <div className="font-mono text-sm text-muted-foreground/50 text-right pr-2 pt-4 pb-4 select-none flex-1" style={{
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                      fontSize: '14px',
-                      lineHeight: '21px',
-                    }}>
-                      {text.split('\n').map((_, i) => (
-                        <div key={i} style={{ height: '21px' }}>{i + 1}</div>
-                      ))}
+                  <div className="w-12 bg-muted/30 flex-shrink-0 relative overflow-hidden">
+                    <div className="absolute inset-0 overflow-y-scroll scrollbar-hide" id="line-numbers-scroll" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+                      <LineNumbers text={text} />
                     </div>
                   </div>
                   <div className="flex-1 relative overflow-hidden">
-                    <div className="absolute inset-0 overflow-auto editor-scroll">
+                    <div className="absolute inset-0 overflow-auto editor-scroll" onScroll={(e) => {
+                      const scrollTop = e.currentTarget.scrollTop;
+                      const lineNumbersScroll = document.getElementById('line-numbers-scroll');
+                      if (lineNumbersScroll) {
+                        lineNumbersScroll.scrollTop = scrollTop;
+                      }
+                    }}>
                       <div className="relative" style={{ minHeight: '100%' }}>
                         <textarea
                           value={text}
@@ -896,53 +1010,8 @@ export default function App() {
                               }, 0);
                             }
                           }}
-                          onScroll={(e) => {
-                            const scrollContainer = e.currentTarget.parentElement?.parentElement;
-                            if (scrollContainer) {
-                              scrollContainer.scrollTop = e.currentTarget.scrollTop;
-                              scrollContainer.scrollLeft = e.currentTarget.scrollLeft;
-                            }
-                            const lineNumbersContainer = e.currentTarget.parentElement?.parentElement?.parentElement?.previousElementSibling;
-                            if (lineNumbersContainer) {
-                              (lineNumbersContainer.firstElementChild as HTMLElement).style.transform = `translateY(-${e.currentTarget.scrollTop}px)`;
-                            }
-                          }}
                         />
-                        <div className="absolute inset-0 w-full overflow-hidden pointer-events-none p-4" style={{
-                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                          fontSize: '14px',
-                          lineHeight: '21px',
-                          whiteSpace: 'pre-wrap',
-                          wordWrap: 'break-word',
-                          height: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px`,
-                        }}>
-                          <SyntaxHighlighter
-                            language={format}
-                            style={darkMode ? nord : materialLight}
-                            showLineNumbers={false}
-                            PreTag="div"
-                            CodeTag="div"
-                            customStyle={{
-                              margin: 0,
-                              padding: 0,
-                              background: 'transparent',
-                              fontSize: '14px',
-                              lineHeight: '21px',
-                              whiteSpace: 'pre-wrap',
-                              wordWrap: 'break-word',
-                            }}
-                            codeTagProps={{
-                              style: {
-                                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                                fontSize: '14px',
-                                lineHeight: '21px',
-                                display: 'block',
-                              }
-                            }}
-                          >
-                            {text || ' '}
-                          </SyntaxHighlighter>
-                        </div>
+                        <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
                       </div>
                     </div>
                   </div>
@@ -964,7 +1033,18 @@ export default function App() {
               <div className="flex-1 overflow-hidden p-4">
                 <ScrollArea className="h-full">
                   <div className="pr-2">
-                    <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} />
+                    {isParsing ? (
+                      <div className="space-y-3">
+                        <Skeleton className="h-12 w-full" />
+                        <Skeleton className="h-8 w-3/4" />
+                        <Skeleton className="h-8 w-5/6" />
+                        <Skeleton className="h-12 w-full" />
+                        <Skeleton className="h-8 w-2/3" />
+                        <Skeleton className="h-8 w-4/5" />
+                      </div>
+                    ) : (
+                      <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} />
+                    )}
                   </div>
                 </ScrollArea>
               </div>
@@ -987,19 +1067,19 @@ export default function App() {
 
             <TabsContent value="json" className="flex-1 mt-0 overflow-hidden">
               <div className="h-full flex">
-                <div className="w-12 bg-muted/30 flex-shrink-0 flex flex-col">
-                  <div className="font-mono text-sm text-muted-foreground/50 text-right pr-2 pt-4 pb-4 select-none flex-1" style={{
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                    fontSize: '14px',
-                    lineHeight: '21px',
-                  }}>
-                    {text.split('\n').map((_, i) => (
-                      <div key={i} style={{ height: '21px' }}>{i + 1}</div>
-                    ))}
+                <div className="w-12 bg-muted/30 flex-shrink-0 relative overflow-hidden">
+                  <div className="absolute inset-0 overflow-y-scroll scrollbar-hide" id="line-numbers-scroll-mobile-json" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+                    <LineNumbers text={text} />
                   </div>
                 </div>
                 <div className="flex-1 relative overflow-hidden">
-                    <div className="absolute inset-0 overflow-auto editor-scroll">
+                    <div className="absolute inset-0 overflow-auto editor-scroll" onScroll={(e) => {
+                      const scrollTop = e.currentTarget.scrollTop;
+                      const lineNumbersScroll = document.getElementById('line-numbers-scroll-mobile-json');
+                      if (lineNumbersScroll) {
+                        lineNumbersScroll.scrollTop = scrollTop;
+                      }
+                    }}>
                     <div className="relative min-h-full">
                       <textarea
                         value={text}
@@ -1015,52 +1095,8 @@ export default function App() {
                           caretColor: 'var(--foreground)',
                           WebkitTextFillColor: 'transparent',
                         }}
-                        onScroll={(e) => {
-                          const scrollContainer = e.currentTarget.parentElement?.parentElement;
-                          if (scrollContainer) {
-                            scrollContainer.scrollTop = e.currentTarget.scrollTop;
-                            scrollContainer.scrollLeft = e.currentTarget.scrollLeft;
-                          }
-                          const lineNumbersContainer = e.currentTarget.parentElement?.parentElement?.parentElement?.previousElementSibling;
-                          if (lineNumbersContainer) {
-                            (lineNumbersContainer.firstElementChild as HTMLElement).style.transform = `translateY(-${e.currentTarget.scrollTop}px)`;
-                          }
-                        }}
                       />
-                      <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none p-4" style={{
-                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                        fontSize: '14px',
-                        lineHeight: '21px',
-                        whiteSpace: 'pre-wrap',
-                        wordWrap: 'break-word',
-                      }}>
-                        <SyntaxHighlighter
-                          language={format}
-                          style={darkMode ? nord : materialLight}
-                          showLineNumbers={false}
-                          PreTag="div"
-                          CodeTag="div"
-                          customStyle={{
-                            margin: 0,
-                            padding: 0,
-                            background: 'transparent',
-                            fontSize: '14px',
-                            lineHeight: '21px',
-                            whiteSpace: 'pre-wrap',
-                            wordWrap: 'break-word',
-                          }}
-                          codeTagProps={{
-                            style: {
-                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                              fontSize: '14px',
-                              lineHeight: '21px',
-                              display: 'block',
-                            }
-                          }}
-                        >
-                          {text || ' '}
-                        </SyntaxHighlighter>
-                      </div>
+                      <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
                     </div>
                   </div>
                 </div>
@@ -1069,19 +1105,19 @@ export default function App() {
 
             <TabsContent value="toml" className="flex-1 mt-0 overflow-hidden">
               <div className="h-full flex">
-                <div className="w-12 bg-muted/30 flex-shrink-0 flex flex-col">
-                  <div className="font-mono text-sm text-muted-foreground/50 text-right pr-2 pt-4 pb-4 select-none flex-1" style={{
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                    fontSize: '14px',
-                    lineHeight: '21px',
-                  }}>
-                    {text.split('\n').map((_, i) => (
-                      <div key={i} style={{ height: '21px' }}>{i + 1}</div>
-                    ))}
+                <div className="w-12 bg-muted/30 flex-shrink-0 relative overflow-hidden">
+                  <div className="absolute inset-0 overflow-y-scroll scrollbar-hide" id="line-numbers-scroll-mobile-toml" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+                    <LineNumbers text={text} />
                   </div>
                 </div>
                 <div className="flex-1 relative overflow-hidden">
-                    <div className="absolute inset-0 overflow-auto editor-scroll">
+                    <div className="absolute inset-0 overflow-auto editor-scroll" onScroll={(e) => {
+                      const scrollTop = e.currentTarget.scrollTop;
+                      const lineNumbersScroll = document.getElementById('line-numbers-scroll-mobile-toml');
+                      if (lineNumbersScroll) {
+                        lineNumbersScroll.scrollTop = scrollTop;
+                      }
+                    }}>
                     <div className="relative min-h-full">
                       <textarea
                         value={text}
@@ -1097,52 +1133,8 @@ export default function App() {
                           caretColor: 'var(--foreground)',
                           WebkitTextFillColor: 'transparent',
                         }}
-                        onScroll={(e) => {
-                          const scrollContainer = e.currentTarget.parentElement?.parentElement;
-                          if (scrollContainer) {
-                            scrollContainer.scrollTop = e.currentTarget.scrollTop;
-                            scrollContainer.scrollLeft = e.currentTarget.scrollLeft;
-                          }
-                          const lineNumbersContainer = e.currentTarget.parentElement?.parentElement?.parentElement?.previousElementSibling;
-                          if (lineNumbersContainer) {
-                            (lineNumbersContainer.firstElementChild as HTMLElement).style.transform = `translateY(-${e.currentTarget.scrollTop}px)`;
-                          }
-                        }}
                       />
-                      <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none p-4" style={{
-                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                        fontSize: '14px',
-                        lineHeight: '21px',
-                        whiteSpace: 'pre-wrap',
-                        wordWrap: 'break-word',
-                      }}>
-                        <SyntaxHighlighter
-                          language={format}
-                          style={darkMode ? nord : materialLight}
-                          showLineNumbers={false}
-                          PreTag="div"
-                          CodeTag="div"
-                          customStyle={{
-                            margin: 0,
-                            padding: 0,
-                            background: 'transparent',
-                            fontSize: '14px',
-                            lineHeight: '21px',
-                            whiteSpace: 'pre-wrap',
-                            wordWrap: 'break-word',
-                          }}
-                          codeTagProps={{
-                            style: {
-                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                              fontSize: '14px',
-                              lineHeight: '21px',
-                              display: 'block',
-                            }
-                          }}
-                        >
-                          {text || ' '}
-                        </SyntaxHighlighter>
-                      </div>
+                      <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
                     </div>
                   </div>
                 </div>
@@ -1151,19 +1143,19 @@ export default function App() {
 
             <TabsContent value="yaml" className="flex-1 mt-0 overflow-hidden">
               <div className="h-full flex">
-                <div className="w-12 bg-muted/30 flex-shrink-0 flex flex-col">
-                  <div className="font-mono text-sm text-muted-foreground/50 text-right pr-2 pt-4 pb-4 select-none flex-1" style={{
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                    fontSize: '14px',
-                    lineHeight: '21px',
-                  }}>
-                    {text.split('\n').map((_, i) => (
-                      <div key={i} style={{ height: '21px' }}>{i + 1}</div>
-                    ))}
+                <div className="w-12 bg-muted/30 flex-shrink-0 relative overflow-hidden">
+                  <div className="absolute inset-0 overflow-y-scroll scrollbar-hide" id="line-numbers-scroll-mobile-yaml" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+                    <LineNumbers text={text} />
                   </div>
                 </div>
                 <div className="flex-1 relative overflow-hidden">
-                    <div className="absolute inset-0 overflow-auto editor-scroll">
+                    <div className="absolute inset-0 overflow-auto editor-scroll" onScroll={(e) => {
+                      const scrollTop = e.currentTarget.scrollTop;
+                      const lineNumbersScroll = document.getElementById('line-numbers-scroll-mobile-yaml');
+                      if (lineNumbersScroll) {
+                        lineNumbersScroll.scrollTop = scrollTop;
+                      }
+                    }}>
                     <div className="relative min-h-full">
                       <textarea
                         value={text}
@@ -1179,52 +1171,8 @@ export default function App() {
                           caretColor: 'var(--foreground)',
                           WebkitTextFillColor: 'transparent',
                         }}
-                        onScroll={(e) => {
-                          const scrollContainer = e.currentTarget.parentElement?.parentElement;
-                          if (scrollContainer) {
-                            scrollContainer.scrollTop = e.currentTarget.scrollTop;
-                            scrollContainer.scrollLeft = e.currentTarget.scrollLeft;
-                          }
-                          const lineNumbersContainer = e.currentTarget.parentElement?.parentElement?.parentElement?.previousElementSibling;
-                          if (lineNumbersContainer) {
-                            (lineNumbersContainer.firstElementChild as HTMLElement).style.transform = `translateY(-${e.currentTarget.scrollTop}px)`;
-                          }
-                        }}
                       />
-                      <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none p-4" style={{
-                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                        fontSize: '14px',
-                        lineHeight: '21px',
-                        whiteSpace: 'pre-wrap',
-                        wordWrap: 'break-word',
-                      }}>
-                        <SyntaxHighlighter
-                          language={format}
-                          style={darkMode ? nord : materialLight}
-                          showLineNumbers={false}
-                          PreTag="div"
-                          CodeTag="div"
-                          customStyle={{
-                            margin: 0,
-                            padding: 0,
-                            background: 'transparent',
-                            fontSize: '14px',
-                            lineHeight: '21px',
-                            whiteSpace: 'pre-wrap',
-                            wordWrap: 'break-word',
-                          }}
-                          codeTagProps={{
-                            style: {
-                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                              fontSize: '14px',
-                              lineHeight: '21px',
-                              display: 'block',
-                            }
-                          }}
-                        >
-                          {text || ' '}
-                        </SyntaxHighlighter>
-                      </div>
+                      <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
                     </div>
                   </div>
                 </div>
@@ -1234,7 +1182,18 @@ export default function App() {
             <TabsContent value="preview" className="flex-1 mt-0 overflow-hidden p-4">
               <ScrollArea className="h-full">
                 <div className="pr-2">
-                  <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} />
+                  {isParsing ? (
+                    <div className="space-y-3">
+                      <Skeleton className="h-12 w-full" />
+                      <Skeleton className="h-8 w-3/4" />
+                      <Skeleton className="h-8 w-5/6" />
+                      <Skeleton className="h-12 w-full" />
+                      <Skeleton className="h-8 w-2/3" />
+                      <Skeleton className="h-8 w-4/5" />
+                    </div>
+                  ) : (
+                    <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} />
+                  )}
                 </div>
               </ScrollArea>
             </TabsContent>
