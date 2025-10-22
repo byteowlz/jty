@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WASM Conversion Test</title>
+    <style>
+        body { font-family: monospace; padding: 20px; }
+        pre { background: #f4f4f4; padding: 10px; border-radius: 4px; }
+        .error { color: red; }
+    </style>
+</head>
+<body>
+    <h1>WASM Conversion Test</h1>
+    <div id="output"></div>
+    
+    <script type="module">
+        const output = document.getElementById('output');
+        
+        async function test() {
+            try {
+                output.innerHTML += '<p>Loading WASM module...</p>';
+                const wasmModule = await import('../json2yaml2toml/pkg/json2yaml2toml.js');
+                
+                output.innerHTML += '<p>Initializing WASM...</p>';
+                await wasmModule.default();
+                
+                output.innerHTML += '<p>WASM loaded successfully!</p>';
+                
+                const sample = {
+                    name: "John Doe",
+                    age: 32,
+                    email: "john@example.com",
+                    newsletter: true
+                };
+                
+                const jsonText = JSON.stringify(sample);
+                output.innerHTML += '<h2>Input JSON:</h2>';
+                output.innerHTML += '<pre>' + jsonText + '</pre>';
+                
+                output.innerHTML += '<h2>Converting to YAML...</h2>';
+                const yamlText = wasmModule.convert(jsonText, 'json', 'yaml');
+                output.innerHTML += '<pre>' + yamlText + '</pre>';
+                
+                output.innerHTML += '<h2>Converting to TOML...</h2>';
+                const tomlText = wasmModule.convert(jsonText, 'json', 'toml');
+                output.innerHTML += '<pre>' + tomlText + '</pre>';
+                
+                output.innerHTML += '<h2>Converting YAML back to JSON...</h2>';
+                const backToJson = wasmModule.convert(yamlText, 'yaml', 'json');
+                output.innerHTML += '<pre>' + backToJson + '</pre>';
+                output.innerHTML += '<p>Parsed: ' + JSON.stringify(JSON.parse(backToJson), null, 2) + '</p>';
+                
+            } catch (err) {
+                output.innerHTML += '<p class="error">Error: ' + err.message + '</p>';
+                output.innerHTML += '<pre class="error">' + err.stack + '</pre>';
+                console.error(err);
+            }
+        }
+        
+        test();
+    </script>
+</body>
+</html>

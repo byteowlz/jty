@@ -12,8 +12,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Copy, Download, RefreshCcw, Rows3, ChevronDown, ChevronRight, Plus, Trash2, Moon, Sun, Menu, GripVertical } from "lucide-react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { nord, materialLight } from "react-syntax-highlighter/dist/esm/styles/prism";
-import yaml from "js-yaml";
-import toml from "@iarna/toml";
 import {
   DndContext,
   closestCenter,
@@ -31,25 +29,55 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { convertText, ensureWasmReady } from "@/lib/wasm-converter";
+import type { Format } from "@/lib/formats";
 
-type Format = "json" | "yaml" | "toml";
+function removeNulls(obj: any): any {
+  if (obj === null || obj === undefined) {
+    return undefined;
+  }
+  if (Array.isArray(obj)) {
+    return obj.map(removeNulls).filter(item => item !== undefined);
+  }
+  if (typeof obj === 'object') {
+    const result: any = {};
+    for (const [key, value] of Object.entries(obj)) {
+      const cleaned = removeNulls(value);
+      if (cleaned !== undefined) {
+        result[key] = cleaned;
+      }
+    }
+    return result;
+  }
+  return obj;
+}
 
 function safeStringify(value: any, format: Format): string {
   try {
-    if (format === "json") return JSON.stringify(value, null, 2);
-    if (format === "yaml") return yaml.dump(value, { indent: 2, lineWidth: 120 });
-    if (format === "toml") return toml.stringify(value as any);
-    return "";
-  } catch {
-    return "";
+    if (format === "json") {
+      return JSON.stringify(value, null, 2);
+    }
+    const cleanedValue = format === "toml" ? removeNulls(value) : value;
+    const jsonText = JSON.stringify(cleanedValue);
+    const result = convertText(jsonText, "json", format);
+    return result;
+  } catch (err) {
+    console.error(`Failed to stringify to ${format}:`, err, value);
+    throw err;
   }
 }
 
 function safeParse(text: string, format: Format): any {
-  if (format === "json") return JSON.parse(text);
-  if (format === "yaml") return yaml.load(text);
-  if (format === "toml") return toml.parse(text);
-  return null;
+  try {
+    if (format === "json") {
+      return JSON.parse(text);
+    }
+    const jsonText = convertText(text, format, "json");
+    return JSON.parse(jsonText);
+  } catch (err) {
+    console.error(`Failed to parse ${format}:`, err, text.substring(0, 100));
+    throw err;
+  }
 }
 
 function setAtPath(root: any, path: (string | number)[], newValue: any) {
@@ -584,6 +612,13 @@ const SyntaxHighlight = React.memo(({ text, format, darkMode, isTyping }: { text
             display: 'block',
           }
         }}
+        lineProps={{
+          style: {
+            display: 'inline',
+            whiteSpace: 'pre-wrap',
+            wordWrap: 'break-word',
+          }
+        }}
       >
         {text || ' '}
       </SyntaxHighlighter>
@@ -659,10 +694,31 @@ export default function App() {
         { name: "Bob", age: 4 },
       ],
       tags: ["engineer", "parent"],
-      notes: null,
     }),
     []
   );
+
+  const [converterReady, setConverterReady] = useState(false);
+  const [converterError, setConverterError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    ensureWasmReady()
+      .then(() => {
+        if (isMounted) {
+          setConverterReady(true);
+        }
+      })
+      .catch((err) => {
+        if (isMounted) {
+          const message = err instanceof Error ? err.message : String(err);
+          setConverterError(message);
+        }
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const [format, setFormat] = useState<Format>("json");
   const [jsonObj, setJsonObj] = useState<any>(sample);
@@ -676,6 +732,10 @@ export default function App() {
   const typingTimeoutRef = useRef<number | null>(null);
   
   useEffect(() => {
+    if (!converterReady && format !== "json") {
+      return;
+    }
+
     setIsTyping(true);
     setIsParsing(true);
     
@@ -714,6 +774,8 @@ export default function App() {
           } else {
             setJsonObj(parsed);
           }
+          formatCacheRef.current.clear();
+          formatCacheRef.current.set(format, text);
           setParseErr(null);
         } catch (e: any) {
           setParseErr(e.message);
@@ -726,15 +788,18 @@ export default function App() {
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
       if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
     };
-  }, [text, format]);
+  }, [text, format, converterReady]);
 
   const setJsonObjAndText = useCallback((obj: any) => {
+    if (!converterReady && format !== "json") {
+      return;
+    }
     setJsonObj(obj);
     const newText = safeStringify(obj, format);
     setText(newText);
     formatCacheRef.current.clear();
     formatCacheRef.current.set(format, newText);
-  }, [format]);
+  }, [format, converterReady]);
 
   const onChangeAtPath = useCallback(
     (path: (string | number)[], v: any) => {
@@ -807,7 +872,10 @@ export default function App() {
     };
   }, []);
 
-  const beautify = () => setText(safeStringify(safeParse(text, format), format));
+  const beautify = () => {
+    if (!converterReady && format !== "json") return;
+    setText(safeStringify(safeParse(text, format), format));
+  };
   const loadSample = () => setJsonObjAndText(sample);
   const reset = () => setJsonObjAndText({});
   const copy = async () => {
@@ -835,6 +903,11 @@ export default function App() {
       return;
     }
 
+    const requiresConverter = !(format === "json" && newFormat === "json");
+    if (requiresConverter && !converterReady) {
+      return;
+    }
+
     try {
       const parsed = safeParse(currentText, format);
       setJsonObj(parsed);
@@ -846,7 +919,29 @@ export default function App() {
     } catch (error: any) {
       setParseErr(error?.message ?? "Unable to convert between formats.");
     }
-  }, [format, text]);
+  }, [format, text, converterReady]);
+
+  if (converterError) {
+    return (
+      <div className="h-screen w-full flex items-center justify-center bg-background">
+        <div className="text-center space-y-2">
+          <h1 className="text-lg font-semibold text-destructive">Failed to load converter</h1>
+          <p className="text-sm text-muted-foreground max-w-sm">{converterError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!converterReady) {
+    return (
+      <div className="h-screen w-full flex items-center justify-center bg-background">
+        <div className="flex flex-col items-center gap-2 text-muted-foreground">
+          <Skeleton className="h-8 w-32" />
+          <p className="text-sm">Loading conversion engine…</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="h-screen w-full p-4 bg-gradient-to-br from-background via-background to-muted/20">
@@ -950,69 +1045,59 @@ export default function App() {
                 </div>
                 <span className="text-muted-foreground uppercase tracking-wider" style={{ fontSize: '0.75em' }}>Editor</span>
               </div>
-              <div className="flex-1 relative">
-                <div className="absolute inset-0 flex">
-                  <div className="w-12 bg-muted/30 flex-shrink-0 relative overflow-hidden">
-                    <div className="absolute inset-0 overflow-y-scroll scrollbar-hide" id="line-numbers-scroll" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+              <div className="flex-1 relative overflow-hidden">
+                <div className="absolute inset-0 overflow-auto editor-scroll">
+                  <div className="relative flex" style={{ minHeight: '100%' }}>
+                    <div className="w-12 flex-shrink-0 sticky left-0 bg-muted/30" style={{ minHeight: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px` }}>
                       <LineNumbers text={text} />
                     </div>
-                  </div>
-                  <div className="flex-1 relative overflow-hidden">
-                    <div className="absolute inset-0 overflow-auto editor-scroll" onScroll={(e) => {
-                      const scrollTop = e.currentTarget.scrollTop;
-                      const lineNumbersScroll = document.getElementById('line-numbers-scroll');
-                      if (lineNumbersScroll) {
-                        lineNumbersScroll.scrollTop = scrollTop;
-                      }
-                    }}>
-                      <div className="relative" style={{ minHeight: '100%' }}>
-                        <textarea
-                          value={text}
-                          onChange={(e) => setText(e.target.value)}
-                          className="absolute inset-0 w-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
-                          spellCheck={false}
-                          placeholder={`Enter ${format.toUpperCase()} here...`}
-                          style={{
-                            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                            fontSize: '14px',
-                            lineHeight: '21px',
-                            color: 'transparent',
-                            caretColor: 'var(--foreground)',
-                            WebkitTextFillColor: 'transparent',
-                            height: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px`,
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              const textarea = e.currentTarget;
-                              const start = textarea.selectionStart;
-                              const end = textarea.selectionEnd;
-                              const value = textarea.value;
-                              const lines = value.substring(0, start).split('\n');
-                              const currentLine = lines[lines.length - 1];
-                              const indent = currentLine.match(/^\s*/)?.[0] || '';
-                              const newText = value.substring(0, start) + '\n' + indent + value.substring(end);
-                              setText(newText);
-                              setTimeout(() => {
-                                textarea.selectionStart = textarea.selectionEnd = start + 1 + indent.length;
-                              }, 0);
-                            } else if (e.key === 'Tab') {
-                              e.preventDefault();
-                              const textarea = e.currentTarget;
-                              const start = textarea.selectionStart;
-                              const end = textarea.selectionEnd;
-                              const value = textarea.value;
-                              const spaces = '  ';
-                              const newText = value.substring(0, start) + spaces + value.substring(end);
-                              setText(newText);
-                              setTimeout(() => {
-                                textarea.selectionStart = textarea.selectionEnd = start + spaces.length;
-                              }, 0);
-                            }
-                          }}
-                        />
-                        <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
-                      </div>
+                    <div className="flex-1 relative">
+                      <textarea
+                        value={text}
+                        onChange={(e) => setText(e.target.value)}
+                        className="absolute inset-0 w-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
+                        spellCheck={false}
+                        placeholder={`Enter ${format.toUpperCase()} here...`}
+                        style={{
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                          fontSize: '14px',
+                          lineHeight: '21px',
+                          color: 'transparent',
+                          caretColor: 'var(--foreground)',
+                          WebkitTextFillColor: 'transparent',
+                          height: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px`,
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const textarea = e.currentTarget;
+                            const start = textarea.selectionStart;
+                            const end = textarea.selectionEnd;
+                            const value = textarea.value;
+                            const lines = value.substring(0, start).split('\n');
+                            const currentLine = lines[lines.length - 1];
+                            const indent = currentLine.match(/^\s*/)?.[0] || '';
+                            const newText = value.substring(0, start) + '\n' + indent + value.substring(end);
+                            setText(newText);
+                            setTimeout(() => {
+                              textarea.selectionStart = textarea.selectionEnd = start + 1 + indent.length;
+                            }, 0);
+                          } else if (e.key === 'Tab') {
+                            e.preventDefault();
+                            const textarea = e.currentTarget;
+                            const start = textarea.selectionStart;
+                            const end = textarea.selectionEnd;
+                            const value = textarea.value;
+                            const spaces = '  ';
+                            const newText = value.substring(0, start) + spaces + value.substring(end);
+                            setText(newText);
+                            setTimeout(() => {
+                              textarea.selectionStart = textarea.selectionEnd = start + spaces.length;
+                            }, 0);
+                          }
+                        }}
+                      />
+                      <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
                     </div>
                   </div>
                 </div>
@@ -1066,114 +1151,87 @@ export default function App() {
             </div>
 
             <TabsContent value="json" className="flex-1 mt-0 overflow-hidden">
-              <div className="h-full flex">
-                <div className="w-12 bg-muted/30 flex-shrink-0 relative overflow-hidden">
-                  <div className="absolute inset-0 overflow-y-scroll scrollbar-hide" id="line-numbers-scroll-mobile-json" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+              <div className="h-full relative overflow-auto editor-scroll">
+                <div className="relative flex" style={{ minHeight: '100%' }}>
+                  <div className="w-12 flex-shrink-0 sticky left-0 bg-muted/30" style={{ minHeight: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px` }}>
                     <LineNumbers text={text} />
                   </div>
-                </div>
-                <div className="flex-1 relative overflow-hidden">
-                    <div className="absolute inset-0 overflow-auto editor-scroll" onScroll={(e) => {
-                      const scrollTop = e.currentTarget.scrollTop;
-                      const lineNumbersScroll = document.getElementById('line-numbers-scroll-mobile-json');
-                      if (lineNumbersScroll) {
-                        lineNumbersScroll.scrollTop = scrollTop;
-                      }
-                    }}>
-                    <div className="relative min-h-full">
-                      <textarea
-                        value={text}
-                        onChange={(e) => setText(e.target.value)}
-                        className="absolute inset-0 w-full h-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
-                        spellCheck={false}
-                        placeholder={`Enter ${format.toUpperCase()} here...`}
-                        style={{
-                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                          fontSize: '14px',
-                          lineHeight: '21px',
-                          color: 'transparent',
-                          caretColor: 'var(--foreground)',
-                          WebkitTextFillColor: 'transparent',
-                        }}
-                      />
-                      <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
-                    </div>
+                  <div className="flex-1 relative">
+                    <textarea
+                      value={text}
+                      onChange={(e) => setText(e.target.value)}
+                      className="absolute inset-0 w-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
+                      spellCheck={false}
+                      placeholder={`Enter ${format.toUpperCase()} here...`}
+                      style={{
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                        fontSize: '14px',
+                        lineHeight: '21px',
+                        color: 'transparent',
+                        caretColor: 'var(--foreground)',
+                        WebkitTextFillColor: 'transparent',
+                        height: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px`,
+                      }}
+                    />
+                    <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
                   </div>
                 </div>
               </div>
             </TabsContent>
 
             <TabsContent value="toml" className="flex-1 mt-0 overflow-hidden">
-              <div className="h-full flex">
-                <div className="w-12 bg-muted/30 flex-shrink-0 relative overflow-hidden">
-                  <div className="absolute inset-0 overflow-y-scroll scrollbar-hide" id="line-numbers-scroll-mobile-toml" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+              <div className="h-full relative overflow-auto editor-scroll">
+                <div className="relative flex" style={{ minHeight: '100%' }}>
+                  <div className="w-12 flex-shrink-0 sticky left-0 bg-muted/30" style={{ minHeight: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px` }}>
                     <LineNumbers text={text} />
                   </div>
-                </div>
-                <div className="flex-1 relative overflow-hidden">
-                    <div className="absolute inset-0 overflow-auto editor-scroll" onScroll={(e) => {
-                      const scrollTop = e.currentTarget.scrollTop;
-                      const lineNumbersScroll = document.getElementById('line-numbers-scroll-mobile-toml');
-                      if (lineNumbersScroll) {
-                        lineNumbersScroll.scrollTop = scrollTop;
-                      }
-                    }}>
-                    <div className="relative min-h-full">
-                      <textarea
-                        value={text}
-                        onChange={(e) => setText(e.target.value)}
-                        className="absolute inset-0 w-full h-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
-                        spellCheck={false}
-                        placeholder={`Enter ${format.toUpperCase()} here...`}
-                        style={{
-                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                          fontSize: '14px',
-                          lineHeight: '21px',
-                          color: 'transparent',
-                          caretColor: 'var(--foreground)',
-                          WebkitTextFillColor: 'transparent',
-                        }}
-                      />
-                      <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
-                    </div>
+                  <div className="flex-1 relative">
+                    <textarea
+                      value={text}
+                      onChange={(e) => setText(e.target.value)}
+                      className="absolute inset-0 w-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
+                      spellCheck={false}
+                      placeholder={`Enter ${format.toUpperCase()} here...`}
+                      style={{
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                        fontSize: '14px',
+                        lineHeight: '21px',
+                        color: 'transparent',
+                        caretColor: 'var(--foreground)',
+                        WebkitTextFillColor: 'transparent',
+                        height: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px`,
+                      }}
+                    />
+                    <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
                   </div>
                 </div>
               </div>
             </TabsContent>
 
             <TabsContent value="yaml" className="flex-1 mt-0 overflow-hidden">
-              <div className="h-full flex">
-                <div className="w-12 bg-muted/30 flex-shrink-0 relative overflow-hidden">
-                  <div className="absolute inset-0 overflow-y-scroll scrollbar-hide" id="line-numbers-scroll-mobile-yaml" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+              <div className="h-full relative overflow-auto editor-scroll">
+                <div className="relative flex" style={{ minHeight: '100%' }}>
+                  <div className="w-12 flex-shrink-0 sticky left-0 bg-muted/30" style={{ minHeight: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px` }}>
                     <LineNumbers text={text} />
                   </div>
-                </div>
-                <div className="flex-1 relative overflow-hidden">
-                    <div className="absolute inset-0 overflow-auto editor-scroll" onScroll={(e) => {
-                      const scrollTop = e.currentTarget.scrollTop;
-                      const lineNumbersScroll = document.getElementById('line-numbers-scroll-mobile-yaml');
-                      if (lineNumbersScroll) {
-                        lineNumbersScroll.scrollTop = scrollTop;
-                      }
-                    }}>
-                    <div className="relative min-h-full">
-                      <textarea
-                        value={text}
-                        onChange={(e) => setText(e.target.value)}
-                        className="absolute inset-0 w-full h-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
-                        spellCheck={false}
-                        placeholder={`Enter ${format.toUpperCase()} here...`}
-                        style={{
-                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-                          fontSize: '14px',
-                          lineHeight: '21px',
-                          color: 'transparent',
-                          caretColor: 'var(--foreground)',
-                          WebkitTextFillColor: 'transparent',
-                        }}
-                      />
-                      <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
-                    </div>
+                  <div className="flex-1 relative">
+                    <textarea
+                      value={text}
+                      onChange={(e) => setText(e.target.value)}
+                      className="absolute inset-0 w-full font-mono resize-none bg-transparent outline-none p-4 overflow-hidden"
+                      spellCheck={false}
+                      placeholder={`Enter ${format.toUpperCase()} here...`}
+                      style={{
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                        fontSize: '14px',
+                        lineHeight: '21px',
+                        color: 'transparent',
+                        caretColor: 'var(--foreground)',
+                        WebkitTextFillColor: 'transparent',
+                        height: `${Math.max(text.split('\n').length * 21 + 32, window.innerHeight)}px`,
+                      }}
+                    />
+                    <SyntaxHighlight text={text} format={format} darkMode={darkMode} isTyping={isTyping} />
                   </div>
                 </div>
               </div>
