@@ -325,6 +325,35 @@ function PrimitiveField({
   onRenameKey?: (newName: string) => void;
   onDelete?: () => void;
 }) {
+  const [localValue, setLocalValue] = useState(value);
+  const [isFocused, setIsFocused] = useState(false);
+
+  useEffect(() => {
+    if (!isFocused) {
+      setLocalValue(value);
+    }
+  }, [value, isFocused]);
+
+  const handleBlur = () => {
+    setIsFocused(false);
+    if (type === "number") {
+      const numValue = localValue === "" ? 0 : Number(localValue);
+      if (numValue !== value) {
+        onChange(numValue);
+      }
+    } else if (type === "string") {
+      if (localValue !== value) {
+        onChange(localValue);
+      }
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.currentTarget.blur();
+    }
+  };
+
   return (
     <div className="grid grid-cols-3 gap-2 items-center py-1 group">
       <KeyLabel onRename={onRenameKey}>{label}</KeyLabel>
@@ -343,8 +372,11 @@ function PrimitiveField({
           <div className="relative">
             <Input
               type="number"
-              value={String(value)}
-              onChange={(e) => onChange(e.target.value === "" ? 0 : Number(e.target.value))}
+              value={String(localValue)}
+              onChange={(e) => setLocalValue(e.target.value === "" ? 0 : Number(e.target.value))}
+              onFocus={() => setIsFocused(true)}
+              onBlur={handleBlur}
+              onKeyDown={handleKeyDown}
               className="pr-8"
             />
             {onDelete && (
@@ -370,8 +402,11 @@ function PrimitiveField({
         ) : (
           <div className="relative">
             <Input 
-              value={value === null ? "" : String(value)} 
-              onChange={(e) => onChange(e.target.value)}
+              value={localValue === null ? "" : String(localValue)} 
+              onChange={(e) => setLocalValue(e.target.value)}
+              onFocus={() => setIsFocused(true)}
+              onBlur={handleBlur}
+              onKeyDown={handleKeyDown}
               className="pr-8"
             />
             {onDelete && (
@@ -725,7 +760,6 @@ export default function App() {
   const [text, setText] = useState<string>(safeStringify(sample, "json"));
   const [parseErr, setParseErr] = useState<string | null>(null);
   const [isTyping, setIsTyping] = useState(false);
-  const [isParsing, setIsParsing] = useState(false);
   const formatCacheRef = useRef<Map<Format, string>>(new Map([["json", safeStringify(sample, "json")]]));
 
   const debounceRef = useRef<number | null>(null);
@@ -737,7 +771,6 @@ export default function App() {
     }
 
     setIsTyping(true);
-    setIsParsing(true);
     
     if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
     typingTimeoutRef.current = window.setTimeout(() => {
@@ -779,8 +812,6 @@ export default function App() {
           setParseErr(null);
         } catch (e: any) {
           setParseErr(e.message);
-        } finally {
-          setIsParsing(false);
         }
       });
     }, 300);
@@ -1118,18 +1149,7 @@ export default function App() {
               <div className="flex-1 overflow-hidden p-4">
                 <ScrollArea className="h-full">
                   <div className="pr-2">
-                    {isParsing ? (
-                      <div className="space-y-3">
-                        <Skeleton className="h-12 w-full" />
-                        <Skeleton className="h-8 w-3/4" />
-                        <Skeleton className="h-8 w-5/6" />
-                        <Skeleton className="h-12 w-full" />
-                        <Skeleton className="h-8 w-2/3" />
-                        <Skeleton className="h-8 w-4/5" />
-                      </div>
-                    ) : (
-                      <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} />
-                    )}
+                    <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} />
                   </div>
                 </ScrollArea>
               </div>
@@ -1240,18 +1260,7 @@ export default function App() {
             <TabsContent value="preview" className="flex-1 mt-0 overflow-hidden p-4">
               <ScrollArea className="h-full">
                 <div className="pr-2">
-                  {isParsing ? (
-                    <div className="space-y-3">
-                      <Skeleton className="h-12 w-full" />
-                      <Skeleton className="h-8 w-3/4" />
-                      <Skeleton className="h-8 w-5/6" />
-                      <Skeleton className="h-12 w-full" />
-                      <Skeleton className="h-8 w-2/3" />
-                      <Skeleton className="h-8 w-4/5" />
-                    </div>
-                  ) : (
-                    <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} />
-                  )}
+                  <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} />
                 </div>
               </ScrollArea>
             </TabsContent>
