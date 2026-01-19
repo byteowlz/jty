@@ -15,13 +15,38 @@ A universal data viewer and editor for JSON, YAML, and TOML formats.
 
 ## Development
 
+### Web
+
 ```bash
 bun install
 bun dev
 ```
 
+### Desktop (Tauri)
+
+```bash
+bun install
+bun tauri dev
+```
+
 ## Build
+
+### Web
 
 ```bash
 bun run build
 ```
+
+### Desktop (Tauri)
+
+```bash
+bun tauri build
+```
+
+This produces native binaries for your platform in `src-tauri/target/release/bundle/`.
+
+## Project Structure
+
+- `src/` - React frontend
+- `src-tauri/` - Tauri backend (Rust)
+- `json2yaml2toml/` - WASM converter library (Rust)

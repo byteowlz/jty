@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ScrollArea } from "@/components/ui/scroll-area";
+
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -432,12 +432,14 @@ function FormFields({
   onChange,
   onDelete,
   onRenameKey,
+  isRoot = false,
 }: {
   data: any;
   path: (string | number)[];
   onChange: (path: (string | number)[], v: any) => void;
   onDelete: (path: (string | number)[]) => void;
   onRenameKey?: (path: (string | number)[], oldKey: string, newKey: string) => void;
+  isRoot?: boolean;
 }) {
   const sensors = useSensors(
     useSensor(PointerSensor),
@@ -461,10 +463,29 @@ function FormFields({
   if (Array.isArray(data)) {
     const items = data.map((_: any, idx: number) => `${path.join('.')}.${idx}`);
     
+    const handleAddArrayItem = () => {
+      const tmpl = inferTemplateFromArray(data);
+      onChange(path, insertInArray(data, tmpl));
+    };
+
     return (
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
         <SortableContext items={items} strategy={verticalListSortingStrategy}>
           <div className="space-y-3 py-3">
+            {data.length === 0 && isRoot && (
+              <div className="text-center py-8">
+                <div className="text-sm text-muted-foreground mb-4">(empty array)</div>
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={handleAddArrayItem}
+                  className="gap-2"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add First Item
+                </Button>
+              </div>
+            )}
             {data.map((item, idx) => (
               isPrimitive(item) ? (
                 <PrimitiveField
@@ -497,6 +518,15 @@ function FormFields({
                 </SortableSection>
               )
             ))}
+            {isRoot && data.length > 0 && (
+              <div 
+                className="border border-border/50 rounded-lg px-3 py-2 flex items-center justify-center cursor-pointer hover:bg-muted/30 transition-colors"
+                onClick={handleAddArrayItem}
+              >
+                <Plus className="h-3 w-3 mr-1.5 text-muted-foreground" />
+                <span className="text-xs text-muted-foreground">Add Item</span>
+              </div>
+            )}
           </div>
         </SortableContext>
       </DndContext>
@@ -524,11 +554,35 @@ function FormFields({
       }
     };
 
+    const handleAddField = () => {
+      const newKey = `field${Object.keys(data).length + 1}`;
+      onChange(path, { ...data, [newKey]: "" });
+    };
+
+    const handleAddChild = () => {
+      const newKey = `child${Object.keys(data).length + 1}`;
+      onChange(path, { ...data, [newKey]: {} });
+    };
+
     return (
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEndObject}>
         <SortableContext items={items} strategy={verticalListSortingStrategy}>
           <div className="space-y-2 py-3">
-            {entries.length === 0 && <div className="text-sm text-muted-foreground">(empty object)</div>}
+            {entries.length === 0 && isRoot && (
+              <div className="text-center py-8">
+                <div className="text-sm text-muted-foreground mb-4">(empty object)</div>
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={handleAddField}
+                  className="gap-2"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add First Field
+                </Button>
+              </div>
+            )}
+            {entries.length === 0 && !isRoot && <div className="text-sm text-muted-foreground">(empty object)</div>}
             {entries.map(([k, v]) => (
               <div key={k}>
                 {isPrimitive(v) ? (
@@ -563,6 +617,24 @@ function FormFields({
                 )}
               </div>
             ))}
+            {isRoot && entries.length > 0 && (
+              <div className="flex gap-2 mt-3">
+                <div 
+                  className="flex-1 border border-border/50 rounded-lg px-3 py-2 flex items-center justify-center cursor-pointer hover:bg-muted/30 transition-colors"
+                  onClick={handleAddField}
+                >
+                  <Plus className="h-3 w-3 mr-1.5 text-muted-foreground" />
+                  <span className="text-xs text-muted-foreground">Add Field</span>
+                </div>
+                <div 
+                  className="flex-1 border border-border/50 rounded-lg px-3 py-2 flex items-center justify-center cursor-pointer hover:bg-muted/30 transition-colors"
+                  onClick={handleAddChild}
+                >
+                  <Plus className="h-3 w-3 mr-1.5 text-muted-foreground" />
+                  <span className="text-xs text-muted-foreground">Add Child</span>
+                </div>
+              </div>
+            )}
           </div>
         </SortableContext>
       </DndContext>
@@ -1146,12 +1218,8 @@ export default function App() {
               <div className="h-14 px-4 py-3 flex items-center border-b border-border/50 bg-muted/20">
                 <span className="text-muted-foreground uppercase tracking-wider" style={{ fontSize: '0.75em' }}>Preview</span>
               </div>
-              <div className="flex-1 overflow-hidden p-4">
-                <ScrollArea className="h-full">
-                  <div className="pr-2">
-                    <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} />
-                  </div>
-                </ScrollArea>
+              <div className="flex-1 overflow-auto editor-scroll p-4">
+                <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} isRoot={true} />
               </div>
             </div>
           </div>
@@ -1257,18 +1325,15 @@ export default function App() {
               </div>
             </TabsContent>
 
-            <TabsContent value="preview" className="flex-1 mt-0 overflow-hidden p-4">
-              <ScrollArea className="h-full">
-                <div className="pr-2">
-                  <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} />
-                </div>
-              </ScrollArea>
+            <TabsContent value="preview" className="flex-1 mt-0 overflow-auto editor-scroll p-4">
+              <FormFields data={jsonObj} path={[]} onChange={onChangeAtPath} onDelete={onDeleteAtPath} onRenameKey={onRenameKey} isRoot={true} />
             </TabsContent>
           </Tabs>
         </div>
 
         <div className="text-muted-foreground text-center space-y-1 pb-2" style={{ fontSize: '0.75em' }}>
           <p>Switch between JSON, YAML, and TOML formats · Drag the divider to resize · Edit either side for live sync</p>
+          <p>Your data never leaves your browser - all processing happens locally</p>
         </div>
       </div>
     </div>
