@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { siteConfig } from "@/config/site";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -1334,6 +1335,23 @@ export default function App() {
         <div className="text-muted-foreground text-center space-y-1 pb-2" style={{ fontSize: '0.75em' }}>
           <p>Switch between JSON, YAML, and TOML formats · Drag the divider to resize · Edit either side for live sync</p>
           <p>Your data never leaves your browser - all processing happens locally</p>
+          {siteConfig.footerLinks.length > 0 && (
+            <p className="pt-1">
+              {siteConfig.footerLinks.map((link, index) => (
+                <React.Fragment key={link.url}>
+                  {index > 0 && <span className="mx-2">·</span>}
+                  <a
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-foreground underline underline-offset-2"
+                  >
+                    {link.label}
+                  </a>
+                </React.Fragment>
+              ))}
+            </p>
+          )}
         </div>
       </div>
     </div>
