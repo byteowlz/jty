@@ -8,7 +8,8 @@
     "build": "bun run wasm:build && tsc -b && vite build",
     "wasm:build": "wasm-pack build json2yaml2toml --target web",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "start": "vite preview"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
